@@ -1,0 +1,192 @@
+---
+title: "Case Study - CYCLIST"
+author: "Matteo Sabbatini"
+date: "2026-05-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+##This shows the code in each chunk in the output document when TRUE
+```
+# CASE STUDY 
+In this exercise a mock up case study will be created. The data are given before-hand and the data is all about "CYCLIST", a fake company who offers bike sharing services. The focus of the analysis is to increase annual membership instead o casual members 
+
+## Importing Data
+
+Let's start importing the data using the *readr* library package, which will auto-detect separators, give more information about columns and is more robust in general.
+
+```{r basic import}
+
+getwd() 
+
+install.packages("readr")
+install.packages("dplyr")
+library(readr)
+library(dplyr)
+
+dataset2019 <- read_csv("Divvy_Trips_2019_Q1.csv")
+dataset2020 <- read.csv("Divvy_Trips_2020_Q1.csv")
+```
+
+Now we can analyze the data. Let's start with 2019 and start getting a general idea :
+
+```{r first analysis}
+str(dataset2019)
+decolnames(dataset2019)
+dim(dataset2019)
+```
+
+Let's dig deeper in the analysis and find missing values, data types, data quality etc...
+
+```{r Prepare Data }
+sum(is.na(dataset2019)) ## there are 37734 missing values
+colSums(is.na(dataset2019)) ## the missing values are all from the gender and birth year category, which is good since it would not be too relevant to the analysis
+
+missing_pct <- colSums(is.na(dataset2019)) / nrow(dataset2019) * 100  ## Let's calculate the percentage of data that is missing
+missing_pct  ## both gender and birth year are missing around 4-6%, which is not statistically significant
+
+sum(duplicated(dataset2019)) ## there are 0 duplicated Values
+# 
+# dataset2019$ride_length <- as.numeric(difftime(dataset2019$end_time, dataset2019$start_time, units = "mins"))
+# summary(dataset2019$ride_length) ##there are no negative numbers in the duration data
+
+sapply(dataset2019, class) ## the data is either characters or numbers, which is not really helpful in the case of usertype
+```
+
+After this second look at the data, we can ascertain the data is reliable, has lots of data and 12 different columns. 
+Now we will analyze further  the customer- members column: the data is of type character, so we will first check how many unique values there are and assign "customers" and the other options to different variables and see how many are there in percentage
+
+```{r Customers vs Memberships Data }
+
+unique(dataset2019$usertype) 
+
+temp_table <- dataset2019 %>%
+  count(usertype, name = "total_users")
+
+member_num   <- temp_table$total_users[temp_table$usertype == "Subscriber"]
+customer_num <- temp_table$total_users[temp_table$usertype == "Customer"]
+
+
+cat("Number of members =", member_num, "\n")
+cat("Number of customers =", customer_num, "\n")
+
+percentages <- prop.table(table(dataset2019$usertype)) * 100
+
+paste0(names(percentages), ": ", round(percentages, 2), "%")
+
+```
+
+The analysis shows about 93.5% Subsribers and just 6.6% Customers. Let's see if anything differs the second year, 2020
+Let's start by first analyze the data and check for any incongruency
+
+```{r cleanup analysis}
+str(dataset2020) ##426887 obs. of  13 variables 
+glimpse(dataset2020)
+dim(dataset2020) ##426,887
+
+sum(is.na(dataset2020)) ## there are only 3 missing values
+colSums(is.na(dataset2020)) 
+sum(!complete.cases(dataset2020))
+dataset2020[!complete.cases(dataset2020), ]## the missing values seems to be just from one single ride, which will be deleted
+dataset2020 <- dataset2020[complete.cases(dataset2020), ]
+sum(is.na(dataset2020)) ## making sure there are no more missing values
+
+
+sum(duplicated(dataset2020)) ## there are 0 duplicated Values
+# dataset2020$ride_length <- as.numeric(difftime(dataset2020$ended_at, dataset2020$started_at, units = "mins"))
+# summary(dataset2020$ride_length) ##there are no negative numbers in the duration data
+
+sapply(dataset2020, class) ## the data is either characters or numbers, which is not really helpful in the case of usertype
+## Let's see how many unique user types there are
+
+```
+## 2019 vs 2020 data 
+In the 2020 year the data was organised with different names for the same column which is not optimal. 
+In this step I'll unify the two datasets into clean_datasets, unifying the labels 
+
+Let's start with 2019
+
+```{r Uniformity }
+colnames(dataset2019) ## ++ bike_id, trip_duration, gender, birthday
+colnames(dataset2020) ## ++ rideable_types, coordinates
+clean_dataset19 <- dataset2019 %>%
+  rename(
+    ride_id = trip_id,
+    started_at = start_time,
+    ended_at = end_time,
+    start_station_id = from_station_id,
+    start_station_name = from_station_name,
+    end_station_id = to_station_id,
+    end_station_name = to_station_name,
+    member_casual = usertype
+  )
+colnames(clean_dataset19)
+
+# head(clean_dataset19[, c("tripduration", "ride_length")], 50)
+# unique(dataset2019$ride_length) 
+
+
+clean_dataset19 <- clean_dataset19 %>%
+  select(-bikeid, -gender, -birthyear) #(-ride_length)
+colnames(clean_dataset19)
+
+```
+2019: For the analysis the bike id is not necessary, trip duration can be calculated with start and end, and gender and birthday cannot be used since we don't have relevant data from 2020. 
+
+And now 2020: 
+```{r Uniform schemas }
+clean_dataset20 <- dataset2020
+
+clean_dataset20 <- clean_dataset20 %>%
+  select(-end_lat, -end_lng, -start_lat, -start_lng) # -ride_length
+
+clean_dataset19 <- clean_dataset19[, c(1, 2, 5, 6, 3, 7, 8, 9, 4)]
+clean_dataset20 <- clean_dataset20[, c(1, 3, 6, 5, 4, 8, 7, 9, 2)]
+colnames(clean_dataset19)
+colnames(clean_dataset20)
+
+
+```
+Now that they have similar schema, let's convert tripduration (s) from 2019 into trip_duration (m)
+
+```{r Conversion  tripduration 2019}
+clean_dataset19 <- clean_dataset19 %>%
+  mutate(trip_duration = tripduration / 60) %>%
+  relocate(trip_duration, .after = member_casual) %>%
+  select (-tripduration)
+
+sapply(clean_dataset19, class)
+sapply(clean_dataset20, class)
+
+```
+Let's now calculate trip_duration into 2020, since it's missing 
+
+```{r Calculate  tripduration 2020}
+clean_dataset20 <- clean_dataset20 %>%
+  mutate(
+    trip_duration = as.numeric(
+      difftime(
+        as.POSIXct(ended_at),
+        as.POSIXct(started_at),
+        units = "mins"
+      )
+    )
+  ) %>% #this operation might take a while, since POSIXct is converting thousands or rows, inside a difftime and inside a mutate, which add complexity and 
+  relocate(trip_duration, .after = member_casual)
+
+# sapply(clean_dataset19, class)
+# sapply(clean_dataset20, class)
+
+summary(as.numeric(difftime(
+  as.POSIXct(clean_dataset20$ended_at),
+  as.POSIXct(clean_dataset20$started_at),
+  units = "mins"
+)))
+```
+
+
+
+
+
+
