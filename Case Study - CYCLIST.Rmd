@@ -10,31 +10,52 @@ knitr::opts_chunk$set(echo = TRUE)
 ##This shows the code in each chunk in the output document when TRUE
 ```
 # CASE STUDY 
+
 In this exercise a mock up case study will be created. The data are given before-hand and the data is all about "CYCLIST", a fake company who offers bike sharing services. The focus of the analysis is to increase annual membership instead o casual members 
 
-## Importing Data
 
-Let's start importing the data using the *readr* library package, which will auto-detect separators, give more information about columns and is more robust in general.
+### Prerequisites
+
+Before any work on the data, let's install all the packages and library that will be used
 
 ```{r basic import}
 
 getwd() 
 
-install.packages("readr")
 install.packages("dplyr")
+install.packages("readr") 
+install.packages("lubridate") #used for date handling
+install.packages("ggplot2")
+install.packages("scales")
+
 library(readr)
 library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(scales)
+
+options(scipen = 999) #scientific annotation off
+
+```
+## Importing Data
+
+Let's start importing the raw data from the given csv files, using the read_csv function from the *readr* library package, which will auto-detect separators, give more information about columns and is more robust in general.
+
+```{r basic import}
 
 dataset2019 <- read_csv("Divvy_Trips_2019_Q1.csv")
 dataset2020 <- read.csv("Divvy_Trips_2020_Q1.csv")
 ```
+# First analysis
 
-Now we can analyze the data. Let's start with 2019 and start getting a general idea :
+Now we can start analyze the data. 
+Let's start with 2019 and start getting a general idea
 
-```{r first analysis}
+```{r pre-analysis}
 str(dataset2019)
 colnames(dataset2019)
 dim(dataset2019)
+summary(dataset2019)
 ```
 
 Let's dig deeper in the analysis and find missing values, data types, data quality etc...
@@ -43,19 +64,19 @@ Let's dig deeper in the analysis and find missing values, data types, data quali
 sum(is.na(dataset2019)) ## there are 37734 missing values
 colSums(is.na(dataset2019)) ## the missing values are all from the gender and birth year category, which is good since it would not be too relevant to the analysis
 
-missing_pct <- colSums(is.na(dataset2019)) / nrow(dataset2019) * 100  ## Let's calculate the percentage of data that is missing
-missing_pct  ## both gender and birth year are missing around 4-6%, which is not statistically significant
+missing_pct <- colSums(is.na(dataset2019)) / nrow(dataset2019) * 100  ## Let's calculate the percentage of data that is missing for each column
+missing_pct  ## both gender and birth year are missing around 4-6%, which is not too significant for this analysis
 
 sum(duplicated(dataset2019)) ## there are 0 duplicated Values
 # 
 # dataset2019$ride_length <- as.numeric(difftime(dataset2019$end_time, dataset2019$start_time, units = "mins"))
 # summary(dataset2019$ride_length) ##there are no negative numbers in the duration data
 
-sapply(dataset2019, class) ## the data is either characters or numbers, which is not really helpful in the case of usertype
+sapply(dataset2019, class) ## the schema types needs to be updated
 ```
 
-After this second look at the data, we can ascertain the data is reliable, has lots of data and 12 different columns. 
-Now we will analyze further  the customer- members column: the data is of type character, so we will first check how many unique values there are and assign "customers" and the other options to different variables and see how many are there in percentage
+After this second look at the data, we can ascertain the data is reliable, has about 365k rows and 12 different columns. 
+Now we will analyze further  the customer-members column: the data is of type character, so we will first check how many unique values there are and assign "customers" and the other options to different variables and see how many are there in percentage
 
 ```{r Customers vs Memberships Data }
 
@@ -68,7 +89,7 @@ member_num   <- temp_table$total_users[temp_table$usertype == "Subscriber"]
 customer_num <- temp_table$total_users[temp_table$usertype == "Customer"]
 
 
-cat("Number of members =", member_num, "\n")
+cat("2019 \nNumber of members =", member_num, "\n")
 cat("Number of customers =", customer_num, "\n")
 
 percentages <- prop.table(table(dataset2019$usertype)) * 100
@@ -109,7 +130,6 @@ Let's start with 2019
 
 ```{r Uniformity }
 colnames(dataset2019) ## ++ bike_id, trip_duration, gender, birthday
-colnames(dataset2020) ## ++ rideable_types, coordinates
 clean_dataset19 <- dataset2019 %>%
   rename(
     ride_id = trip_id,
@@ -131,6 +151,22 @@ clean_dataset19 <- clean_dataset19 %>%
   select(-bikeid, -gender, -birthyear) #(-ride_length)
 colnames(clean_dataset19)
 
+#consistency in member_casual values
+summary(clean_dataset19)
+table(clean_dataset19$member_casual)
+clean_dataset19 <- clean_dataset19 %>%
+  mutate(
+    member_casual = case_when(
+      member_casual %in% c("Subscriber") ~ "subscriber",
+      member_casual %in% c("Customer") ~ "casual",
+      TRUE ~ member_casual
+    )
+  )
+table(clean_dataset19$member_casual)
+
+clean_dataset19 <- clean_dataset19[, c(1, 2, 5, 6, 3, 7, 8, 9, 4)]
+
+
 ```
 2019: For the analysis the bike id is not necessary, trip duration can be calculated with start and end, and gender and birthday cannot be used since we don't have relevant data from 2020. 
 
@@ -141,14 +177,29 @@ clean_dataset20 <- dataset2020
 clean_dataset20 <- clean_dataset20 %>%
   select(-end_lat, -end_lng, -start_lat, -start_lng) # -ride_length
 
-clean_dataset19 <- clean_dataset19[, c(1, 2, 5, 6, 3, 7, 8, 9, 4)]
 clean_dataset20 <- clean_dataset20[, c(1, 3, 6, 5, 4, 8, 7, 9, 2)]
-colnames(clean_dataset19)
 colnames(clean_dataset20)
 
 
+table(clean_dataset20$member_casual)
+clean_dataset20 <- clean_dataset20 %>%
+  mutate(
+    member_casual = case_when(
+      member_casual %in% c("member") ~ "subscriber",
+      member_casual %in% c("casual") ~ "casual",
+      TRUE ~ member_casual
+    )
+  )
+table(clean_dataset20$member_casual)
+
+
+
 ```
-Now that they have similar schema, let's convert tripduration (s) from 2019 into trip_duration (m)
+
+## Trip duration
+
+Now that they have similar schema, let's look at tripduration: 
+in 2019 we need to convert from seconds (tripduration s) into minutes (trip_duration m)
 
 ```{r Conversion  tripduration 2019}
 clean_dataset19 <- clean_dataset19 %>%
@@ -157,10 +208,10 @@ clean_dataset19 <- clean_dataset19 %>%
   select (-tripduration)
 
 sapply(clean_dataset19, class)
-sapply(clean_dataset20, class)
 
 ```
-Let's now calculate trip_duration into 2020, since it's missing 
+in 2020 we need to calculate that from the start_ and end_ timestamps. 
+we have created a different column to not override the existing data
 
 ```{r Calculate  tripduration 2020}
 
@@ -180,6 +231,7 @@ sum(is.na(clean_dataset20$trip_duration))
 summary(clean_dataset20$trip_duration)
 
 ```
+
 There are some negative values. Let's examine them closely, check if it might be a timezone related problem (to be corrected) or the data has some issues and needs to be exluded. 
 
 
@@ -192,6 +244,7 @@ clean_dataset20 %>%
     min_val = min(trip_duration, na.rm = TRUE),
     max_val = max(trip_duration, na.rm = TRUE)
   )
+
  clean_dataset20 %>%
    filter(trip_duration < 0) %>%
    select(started_at, ended_at, start_station_id, end_station_id) %>%
@@ -235,65 +288,66 @@ clean_dataset20 %>%
 
 ```
 
-After this analysis turned out that the station with id 675 is most likely to be not properly functioning, since the massive amount of negative times and trip duration shorter than 1 minute. 
 
-In particular in 2020 there are 3761 trip with a duration of less than a minute, and 116 negative values. 
+
+After this analysis turned out that the station with id 675 is most likely not properly functioning, since the massive amount of negative times and trip duration shorter than 1 minute. 
+
+In particular in 2020 there are 3761 *short rides*: rides of less than a minute, and 116 negative values. 
 
 There is just 1 case of bike renting from e to station 675 that have meaningful data, but in order to preserve the integrity of the whole study, all activity from and to station id 675 will be removed. 
 
 ```{r remove all reference to station_id 675, in 2020}
 
-clean_dataset20 <- clean_dataset20 %>%
-  filter(start_station_id != 675 & end_station_id != 675)
+clean_dataset20 %>%
+  filter(start_station_id == "675" | end_station_id == "675") %>%
+  nrow()
+X <- n_distinct(clean_dataset20$start_station_id)
+
+bind_rows(
+  clean_dataset20 %>%
+    summarise(
+      station = paste(X, "stations"),
+      `total rides` = n(),
+      `short rides *` = sum(trip_duration < 1, na.rm = TRUE),
+      pct = round(`short rides *` / `total rides` * 100, 1)
+    ),
+  clean_dataset20 %>%
+    filter(start_station_id == 675 | start_station_id == "675") %>%
+    summarise(
+      station = "station 675",
+      `total rides` = n(),
+      `short rides *` = sum(trip_duration < 1, na.rm = TRUE),
+      pct = round(`short rides *` / `total rides` * 100, 1)
+    )
+)
+ 
+ clean_dataset20 <- clean_dataset20 %>%
+   filter(start_station_id != 675 & end_station_id != 675)
 
 ```
 
-
+# Final checks
 
 ```{r recap of 2020}
 
-summary(clean_dataset20) ## rideable_type seems to have the same value in all of the data, let's check
+summary(clean_dataset20) 
 
 clean_dataset20 %>%
   filter (rideable_type == "docked_bike")
-##yeah, we can drop it
+
+#rideable_type seems to have always the same value, we can drop it.
 
 clean_dataset20 <- clean_dataset20 %>%
   select(-rideable_type) 
 
 clean_dataset20 %>%
   filter (trip_duration > 1440)
-##yeah, we can drop it
 
 round(summary(clean_dataset20$trip_duration), 2)
 
 ```
 
 ```{r member_casual values}
-
-summary(clean_dataset19)
-table(clean_dataset19$member_casual)
-clean_dataset19 <- clean_dataset19 %>%
-  mutate(
-    member_casual = case_when(
-      member_casual %in% c("Subscriber") ~ "subscriber",
-      member_casual %in% c("Customer") ~ "casual",
-      TRUE ~ member_casual
-    )
-  )
-table(clean_dataset19$member_casual)
-
-table(clean_dataset20$member_casual)
-clean_dataset20 <- clean_dataset20 %>%
-  mutate(
-    member_casual = case_when(
-      member_casual %in% c("member") ~ "subscriber",
-      member_casual %in% c("casual") ~ "casual",
-      TRUE ~ member_casual
-    )
-  )
-table(clean_dataset20$member_casual)
-
 
 
 trips_growth_plot <- bind_rows(
@@ -403,11 +457,12 @@ ggplot(
 
 ```
 Let's start some visualizations :
+In the first 2 graph we can compare the different habits of the 2 groups, in the second one the graph is a density distribuition. This particular type of graph would help with the question: what proportion of this group's trips lasted around X minutes?
+
+During the analysis it appears thay members tend to make longer trips rather than shorter ones that casual members prefers.
 
 ``` {r visualizations}
 
-install.packages("lubridate")
-library(lubridate)
 
 clean_dataset19 <- clean_dataset19 %>%
   mutate(
@@ -423,11 +478,7 @@ clean_dataset20 <- clean_dataset20 %>%
     month = month(started_at, label = TRUE)
   )
 
-install.packages("ggplot2")
-install.packages("scales")
 
-library(ggplot2)
-library(scales)
 
 
 clean_plot20 <- clean_dataset20 %>%
@@ -448,7 +499,7 @@ ggplot(clean_plot20, aes(x = trip_duration, fill = member_casual)) +
     fill = "User Type"
   ) +
   theme_minimal()
-#members tend to make longer trips rather than casual memebers, let's go deeper
+
 
 ggplot(clean_plot20, aes(x = trip_duration)) +
   geom_histogram(binwidth = 1) +
@@ -461,7 +512,6 @@ ggplot(clean_plot20, aes(x = trip_duration)) +
     title = "Trip Duration by Membership Type"
   ) +
   theme_minimal()
-#option in 2 different graphs
 
 ggplot(clean_plot20,
        aes(x = trip_duration, y = after_stat(density),
@@ -479,10 +529,10 @@ ggplot(clean_plot20,
     fill = "User Type"
   ) +
   theme_minimal()
-#What proportion of this group's trips lasted around X minutes?
+
 ```
 
-
+### How the distribution changed over time 2019 vs 2020
 ```{r }
 
 ggplot(clean_dataset19,
